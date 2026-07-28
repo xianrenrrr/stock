@@ -101,6 +101,8 @@ def test_accuracy_context_block_answers_forecast_accuracy_question() -> None:
     )
 
     assert "Forecast accuracy context" in block
+    assert "last 14d" in block
+    assert "last 21d" in block
     assert "last 30d" in block
     assert "daily: n=2/2, hit=50.0%" in block
     assert "weekly: n=1/1, hit=100.0%" in block

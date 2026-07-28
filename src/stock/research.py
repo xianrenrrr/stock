@@ -1376,7 +1376,7 @@ def _build_accuracy_context_block(conn: sqlite3.Connection, *, boss_reply: str) 
     lines = [
         "Forecast accuracy context (local scored predictions; use these numbers):"
     ]
-    for days in (30, 60):
+    for days in (14, 21, 30, 60):
         stats = build_horizon_accuracy(conn, days=days)
         bits: list[str] = []
         for row in stats:
