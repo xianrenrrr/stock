@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 
 import pytest
 
@@ -100,9 +101,11 @@ def test_measure_panel_iterates(conn: sqlite3.Connection) -> None:
 # ---- aggregation -----------------------------------------------------------
 
 
-def _measurement(ticker: str, flag: str) -> LoopHealthMeasurement:
+def _measurement(
+    ticker: str, flag: str, *, measured_at: str = "2026-05-05T22:00:00+00:00",
+) -> LoopHealthMeasurement:
     return LoopHealthMeasurement(
-        ticker=ticker, measured_at="2026-05-05T22:00:00+00:00",
+        ticker=ticker, measured_at=measured_at,
         quarterly_revenue_usd=None, quarterly_revenue_yoy=None,
         revenue_yoy_4q_mean=None, revenue_decel=None,
         gross_margin=None, gross_margin_4q_mean=None,
@@ -153,16 +156,17 @@ def test_format_loop_block_empty_when_no_data(conn: sqlite3.Connection) -> None:
 
 
 def test_format_loop_block_renders_severe_panel(conn: sqlite3.Connection) -> None:
+    measured_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     measurements = [
         LoopHealthMeasurement(
-            ticker="CRM", measured_at="2026-05-05T22:00:00+00:00",
+            ticker="CRM", measured_at=measured_at,
             quarterly_revenue_usd=8e9, quarterly_revenue_yoy=0.05,
             revenue_yoy_4q_mean=0.25, revenue_decel=-0.20,
             gross_margin=0.62, gross_margin_4q_mean=0.70,
             margin_compression=-0.08, risk_flag="severe",
         ),
-        _measurement("NOW", "mild"),
-        _measurement("WDAY", "mild"),
+        _measurement("NOW", "mild", measured_at=measured_at),
+        _measurement("WDAY", "mild", measured_at=measured_at),
     ]
     persist(conn, measurements)
     block = format_loop_block(conn)
