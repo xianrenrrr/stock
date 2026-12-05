@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pickle
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -21,23 +21,33 @@ def _insert_scored_prediction(
     prob_up: float,
     direction_hit: int,
     idx: int = 0,
+    *,
+    direction: str = "up",
+    session: date | None = None,
 ) -> int:
     """Insert a prediction + outcome pair, return prediction_id."""
     now = datetime.now(timezone.utc).isoformat()
+    session = session or (date(2025, 1, 13) + timedelta(days=idx))
+    went_up = bool(direction_hit) == (direction == "up")
+    conn.execute(
+        "INSERT OR IGNORE INTO prices (ticker, ts, o, h, l, c, v)"
+        " VALUES ('TEST', ?, 10, 10, 10, 10, 100)",
+        (session.isoformat(),),
+    )
     cursor = conn.execute(
         "INSERT INTO predictions ("
         "  ticker, horizon_minutes, direction, prob_up, confidence,"
         "  rationale, key_factors_json, model_used, created_at, due_at"
         ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        ("TEST", 390, "up", prob_up, 0.5, "test", "[]", "test",
-         f"2025-01-{10 + idx:02d}T14:00:00+00:00",
-         f"2025-01-{13 + idx:02d}T21:00:00+00:00"),
+        ("TEST", 390, direction, prob_up, 0.5, "test", "[]", "test",
+         f"{session - timedelta(days=1)}T14:00:00+00:00",
+         f"{session}T21:00:00+00:00"),
     )
     pred_id = cursor.lastrowid or 0
     conn.execute(
         "INSERT INTO outcomes (prediction_id, actual_return, direction_hit, brier, scored_at)"
         " VALUES (?, ?, ?, ?, ?)",
-        (pred_id, 0.01 if direction_hit else -0.01, direction_hit, 0.0, now),
+        (pred_id, 0.01 if went_up else -0.01, direction_hit, 0.0, now),
     )
     conn.commit()
     return pred_id
@@ -62,13 +72,17 @@ def test_calibrate_returns_raw_when_no_model(mem_db: sqlite3.Connection) -> None
     assert result == pytest.approx(0.8)
 
 
-def _store_model(mem_db: sqlite3.Connection, helps: int) -> IsotonicRegression:
+def _store_model(
+    mem_db: sqlite3.Connection, helps: int, *, version: int = 1, legacy: bool = False,
+) -> IsotonicRegression:
     model = IsotonicRegression(out_of_bounds="clip", y_min=0.0, y_max=1.0)
     model.fit(np.array([0.1, 0.5, 0.9]), np.array([0.0, 0.5, 1.0]))
+    if not legacy:
+        model.stock_calibration_target_ = "price_up"
     mem_db.execute(
         "INSERT INTO calibration (version, params, trained_on_ids, trained_at, helps)"
         " VALUES (?, ?, ?, ?, ?)",
-        (1, pickle.dumps(model), "[]", datetime.now(timezone.utc).isoformat(), helps),
+        (version, pickle.dumps(model), "[]", datetime.now(timezone.utc).isoformat(), helps),
     )
     mem_db.commit()
     return model
@@ -77,15 +91,35 @@ def _store_model(mem_db: sqlite3.Connection, helps: int) -> IsotonicRegression:
 def test_calibrate_applies_helping_model(mem_db: sqlite3.Connection) -> None:
     """A model validated as helping (helps=1) IS applied."""
     model = _store_model(mem_db, helps=1)
-    result = calibrate(0.5, mem_db)
-    assert result == pytest.approx(float(model.predict(np.array([[0.5]]))[0]))
+    result = calibrate(0.9, mem_db)
+    assert result == pytest.approx(float(model.predict(np.array([0.9]))[0]))
 
 
 def test_calibrate_guard_skips_non_helping_model(mem_db: sqlite3.Connection) -> None:
     """A model that did NOT beat raw (helps=0) is ignored -> returns raw."""
-    _store_model(mem_db, helps=0)
+    _store_model(mem_db, helps=1)
+    _store_model(mem_db, helps=0, version=2)
     # 0.5 -> model would map to 0.5, so use a value the model would change.
     assert calibrate(0.9, mem_db) == pytest.approx(0.9)  # unchanged = raw
+
+
+def test_calibrate_skips_legacy_model(mem_db: sqlite3.Connection) -> None:
+    _store_model(mem_db, helps=1, legacy=True)
+    assert calibrate(0.9, mem_db) == pytest.approx(0.9)
+
+
+@pytest.mark.parametrize("session_count, expected", [(1, 0.4), (3, 0.0)])
+def test_calibration_uses_price_direction_and_requires_three_exit_sessions(
+    mem_db: sqlite3.Connection, session_count: int, expected: float,
+) -> None:
+    for idx in range(30):
+        # These down calls were all hits, but the actual frequency of up was zero.
+        session = date(2025, 1, 13) + timedelta(days=idx % session_count)
+        _insert_scored_prediction(mem_db, 0.4, 1, direction="down", session=session)
+
+    fit_calibration(mem_db)
+
+    assert calibrate(0.4, mem_db) == pytest.approx(expected)
 
 
 def test_fit_calibration_stores_helps_flag(mem_db: sqlite3.Connection) -> None:

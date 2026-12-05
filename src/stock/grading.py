@@ -71,6 +71,8 @@ class GradingStats(BaseModel):
     hit_rate: float
     mean_brier: float
     mean_calibrated_brier: float | None
+    paired_raw_brier: float | None = None
+    paired_count: int = 0
     biggest_win: OutcomeRow | None
     biggest_loss: OutcomeRow | None
     confident_misses: int
@@ -188,12 +190,15 @@ def compute_stats(rows: list[OutcomeRow]) -> GradingStats:
     mean_brier = sum(r.brier for r in rows) / total
 
     cal_briers: list[float] = []
+    paired_raw_briers: list[float] = []
     for r in rows:
         if r.prob_up_calibrated is None:
             continue
         went_up = r.actual_return > 0.0
         prob = max(0.0, min(1.0, r.prob_up_calibrated))
-        cal_briers.append((prob - (1.0 if went_up else 0.0)) ** 2)
+        actual = float(went_up)
+        cal_briers.append((prob - actual) ** 2)
+        paired_raw_briers.append((max(0.0, min(1.0, r.prob_up)) - actual) ** 2)
     mean_cal: float | None = (
         sum(cal_briers) / len(cal_briers) if cal_briers else None
     )
@@ -226,6 +231,10 @@ def compute_stats(rows: list[OutcomeRow]) -> GradingStats:
         hit_rate=hit_rate,
         mean_brier=mean_brier,
         mean_calibrated_brier=mean_cal,
+        paired_raw_brier=(
+            sum(paired_raw_briers) / len(paired_raw_briers) if paired_raw_briers else None
+        ),
+        paired_count=len(cal_briers),
         biggest_win=biggest_win,
         biggest_loss=biggest_loss,
         confident_misses=confident_misses,
@@ -263,8 +272,11 @@ def _format_stats_block(stats: GradingStats) -> str:
         f"Hits: {stats.hits} ({stats.hit_rate:.1%})",
         f"Mean Brier (raw): {stats.mean_brier:.4f}",
     ]
-    if stats.mean_calibrated_brier is not None:
-        lines.append(f"Mean Brier (calibrated): {stats.mean_calibrated_brier:.4f}")
+    if stats.mean_calibrated_brier is not None and stats.paired_raw_brier is not None:
+        lines.append(
+            f"Paired Brier (n={stats.paired_count}): raw={stats.paired_raw_brier:.6f}"
+            f" calibrated={stats.mean_calibrated_brier:.6f}"
+        )
     lines.append(f"Confident misses (prob>=0.7 wrong way): {stats.confident_misses}")
 
     if stats.biggest_win:
@@ -396,7 +408,7 @@ def _format_error_patterns(conn: sqlite3.Connection, *, hours: int) -> str:
     if cal and cal[1] is not None:
         verdict = "HELPS" if cal[0] else "DOES NOT help (raw is used)"
         lines.append(
-            f"- calibration: {verdict} (holdout brier raw={cal[1]:.4f} cal={cal[2]:.4f})"
+            f"- calibration: {verdict} (holdout brier raw={cal[1]:.6f} cal={cal[2]:.6f})"
         )
 
     # Trend: most-recent half vs the prior half of the window.

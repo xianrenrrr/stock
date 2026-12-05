@@ -196,9 +196,11 @@ def test_compute_stats_calibrated_brier_skips_none() -> None:
         _row(ticker="AMD", direction="up", prob_up=0.6, actual_return=-0.02,
              direction_hit=0, prob_cal=0.55),
     ]
-    stats2 = compute_stats(rows2)
+    stats2 = compute_stats(rows + rows2)
     expected = ((0.7 - 1.0) ** 2 + (0.55 - 0.0) ** 2) / 2
     assert stats2.mean_calibrated_brier == pytest.approx(expected, abs=1e-6)
+    assert stats2.paired_raw_brier == pytest.approx(((0.8 - 1.0) ** 2 + 0.6**2) / 2)
+    assert stats2.paired_count == 2
 
 
 # -- refresh_prices_for_all --
