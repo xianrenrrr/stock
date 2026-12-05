@@ -113,15 +113,15 @@ def compute_daily_anomalies(conn: sqlite3.Connection) -> list[AnomalyRow]:
         else:
             reason = "price_move"
 
-        # UPSERT idempotent on (ticker, ts)
-        conn.execute(
+        # Refresh the measurements while preserving when this bar was first flagged.
+        created_at = conn.execute(
             "INSERT INTO price_anomalies (ticker, ts, pct_change, volume_ratio,"
             " flag_reason, created_at) VALUES (?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(ticker, ts) DO UPDATE SET"
             " pct_change=excluded.pct_change, volume_ratio=excluded.volume_ratio,"
-            " flag_reason=excluded.flag_reason, created_at=excluded.created_at",
+            " flag_reason=excluded.flag_reason RETURNING created_at",
             (ticker, latest_ts, pct_change, volume_ratio, reason, now_iso),
-        )
+        ).fetchone()[0]
         flagged.append(
             AnomalyRow(
                 ticker=ticker,
@@ -129,7 +129,7 @@ def compute_daily_anomalies(conn: sqlite3.Connection) -> list[AnomalyRow]:
                 pct_change=pct_change,
                 volume_ratio=volume_ratio,
                 flag_reason=reason,
-                created_at=now_iso,
+                created_at=created_at,
             )
         )
     conn.commit()

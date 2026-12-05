@@ -99,7 +99,7 @@ def test_compute_no_flag_under_thresholds(mem_db: sqlite3.Connection) -> None:
 
 
 def test_compute_idempotent_upsert(mem_db: sqlite3.Connection) -> None:
-    """Re-running on the same data does not duplicate the row."""
+    """Recomputing a bar updates measurements and preserves first detection."""
     _add_watchlist(mem_db, "NVDA")
     _seed_prices(
         mem_db, "NVDA",
@@ -108,10 +108,21 @@ def test_compute_idempotent_upsert(mem_db: sqlite3.Connection) -> None:
     )
 
     compute_daily_anomalies(mem_db)
-    compute_daily_anomalies(mem_db)
+    first_seen = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+    mem_db.execute("UPDATE price_anomalies SET created_at = ?", (first_seen,))
+    mem_db.execute(
+        "UPDATE prices SET c = 120 WHERE ticker = 'NVDA'"
+        " AND ts = (SELECT MAX(ts) FROM prices WHERE ticker = 'NVDA')"
+    )
+    mem_db.commit()
 
-    rows = mem_db.execute("SELECT COUNT(*) FROM price_anomalies").fetchone()
-    assert rows[0] == 1
+    rerun = compute_daily_anomalies(mem_db)
+
+    assert len(rerun) == 1
+    assert rerun[0].created_at == first_seen
+    assert mem_db.execute("SELECT created_at, pct_change FROM price_anomalies").fetchall() == [
+        (first_seen, 0.20),
+    ]
 
 
 def test_compute_skips_illiquid_tickers(mem_db: sqlite3.Connection) -> None:
