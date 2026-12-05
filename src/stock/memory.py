@@ -109,6 +109,7 @@ def index_outcome(prediction_id: int, conn: sqlite3.Connection) -> None:
         raise ValueError(f"Outcome for prediction {prediction_id} not found")
 
     actual_return, direction_hit = outcome_row
+    hit_label = "n/a" if direction == "neutral" else ("yes" if direction_hit else "no")
 
     # Build text representation for embedding
     feature_text = _extract_feature_text(feature_json)
@@ -116,7 +117,7 @@ def index_outcome(prediction_id: int, conn: sqlite3.Connection) -> None:
         f"Ticker: {ticker}. {feature_text} "
         f"Predicted {direction} with prob_up={prob_up:.2f}, confidence={confidence:.2f}. "
         f"Rationale: {rationale}. "
-        f"Outcome: return={actual_return:.4f}, hit={'yes' if direction_hit else 'no'}."
+        f"Outcome: return={actual_return:.4f}, hit={hit_label}."
     )
 
     # Embed and store (delete first for idempotency — vec0 does not support OR REPLACE)
@@ -202,7 +203,10 @@ def format_retrieved_cases(cases: list[RetrievedCase]) -> str:
 
     blocks: list[str] = []
     for idx, case in enumerate(cases, 1):
-        outcome_label = "correct" if case.direction_hit else "wrong"
+        outcome_label = (
+            "no directional call" if case.direction == "neutral"
+            else ("correct" if case.direction_hit else "wrong")
+        )
         block = (
             f"Case {idx} (similarity: {case.similarity:.2f}):\n"
             f"  Context: {case.feature_summary[:200]}\n"

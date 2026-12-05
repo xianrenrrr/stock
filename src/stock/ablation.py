@@ -38,7 +38,7 @@ def _scored_rows(
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
     rows = conn.execute(
         "SELECT p.id, p.created_at, p.feature_context_json,"
-        " o.direction_hit, o.brier"
+        " CASE WHEN p.direction <> 'neutral' THEN o.direction_hit END, o.brier"
         " FROM predictions p JOIN outcomes o ON o.prediction_id = p.id"
         " WHERE p.created_at >= ?",
         (cutoff,),
@@ -51,7 +51,7 @@ def _scored_rows(
             fc = {}
         out.append({
             "id": int(pid), "created_at": str(created_at), "fc": fc,
-            "hit": bool(hit), "brier": float(brier) if brier is not None else None,
+            "hit": hit, "brier": float(brier) if brier is not None else None,
         })
     return out
 
@@ -59,12 +59,13 @@ def _scored_rows(
 def _group_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
     n = len(rows)
     if n == 0:
-        return {"n": 0, "hit_rate": None, "brier": None}
-    hits = sum(1 for r in rows if r["hit"])
+        return {"n": 0, "n_directional": 0, "hit_rate": None, "brier": None}
+    calls = [r["hit"] for r in rows if r["hit"] is not None]
     briers = [r["brier"] for r in rows if r["brier"] is not None]
     return {
         "n": n,
-        "hit_rate": hits / n,
+        "n_directional": len(calls),
+        "hit_rate": sum(calls) / len(calls) if calls else None,
         "brier": sum(briers) / len(briers) if briers else None,
     }
 
@@ -152,7 +153,7 @@ def ablation_verdicts(
     report = compute_ablation(conn, days=days)
     out: list[dict[str, Any]] = []
     for signal, (with_s, without_s) in report["signals"].items():
-        nw, nwo = with_s["n"], without_s["n"]
+        nw, nwo = with_s["n_directional"], without_s["n_directional"]
         actionable = nw >= ACTION_MIN_N and nwo >= ACTION_MIN_N
         delta: float | None = None
         if with_s["hit_rate"] is not None and without_s["hit_rate"] is not None:

@@ -68,7 +68,8 @@ class GradingStats(BaseModel):
 
     total: int
     hits: int
-    hit_rate: float
+    hit_rate: float | None
+    directional_calls: int = 0
     mean_brier: float
     mean_calibrated_brier: float | None
     paired_raw_brier: float | None = None
@@ -185,8 +186,9 @@ def compute_stats(rows: list[OutcomeRow]) -> GradingStats:
             confident_misses=0,
         )
 
-    hits = sum(1 for r in rows if r.direction_hit)
-    hit_rate = hits / total
+    calls = [r for r in rows if r.direction != "neutral"]
+    hits = sum(1 for r in calls if r.direction_hit)
+    hit_rate = hits / len(calls) if calls else None
     mean_brier = sum(r.brier for r in rows) / total
 
     cal_briers: list[float] = []
@@ -204,14 +206,14 @@ def compute_stats(rows: list[OutcomeRow]) -> GradingStats:
     )
 
     # Biggest win = highest actual return among hits
-    hit_rows = [r for r in rows if r.direction_hit]
+    hit_rows = [r for r in calls if r.direction_hit]
     biggest_win = (
         max(hit_rows, key=lambda r: r.actual_return) if hit_rows else None
     )
 
     # Biggest loss = lowest actual return among misses (most negative for 'up' miss,
     # most positive for 'down' miss; we measure by absolute return magnitude)
-    miss_rows = [r for r in rows if not r.direction_hit]
+    miss_rows = [r for r in calls if not r.direction_hit]
     biggest_loss = (
         max(miss_rows, key=lambda r: abs(r.actual_return)) if miss_rows else None
     )
@@ -229,6 +231,7 @@ def compute_stats(rows: list[OutcomeRow]) -> GradingStats:
         total=total,
         hits=hits,
         hit_rate=hit_rate,
+        directional_calls=len(calls),
         mean_brier=mean_brier,
         mean_calibrated_brier=mean_cal,
         paired_raw_brier=(
@@ -252,7 +255,7 @@ def _format_outcomes_block(rows: list[OutcomeRow]) -> str:
             f" (cal={r.prob_up_calibrated:.2f})"
             if r.prob_up_calibrated is not None else ""
         )
-        hit_tag = "HIT" if r.direction_hit else "MISS"
+        hit_tag = "NEUTRAL" if r.direction == "neutral" else ("HIT" if r.direction_hit else "MISS")
         lines.append(
             f"- [{r.created_at[:10]}] {r.ticker} {r.direction}"
             f" prob_up={r.prob_up:.2f}{cal} conf={r.confidence:.2f}"
@@ -267,9 +270,13 @@ def _format_stats_block(stats: GradingStats) -> str:
     if stats.total == 0:
         return "(no scored predictions in the lookback window)"
 
+    hit_rate = f"{stats.hit_rate:.1%}" if stats.hit_rate is not None else "n/a"
+    false_call_rate = (stats.directional_calls - stats.hits) / stats.total
     lines = [
         f"Total scored: {stats.total}",
-        f"Hits: {stats.hits} ({stats.hit_rate:.1%})",
+        f"Hits: {stats.hits} ({hit_rate} of directional calls)",
+        f"Direction coverage: {stats.directional_calls / stats.total:.1%}",
+        f"Wrong-direction calls / all scored: {false_call_rate:.1%}",
         f"Mean Brier (raw): {stats.mean_brier:.4f}",
     ]
     if stats.mean_calibrated_brier is not None and stats.paired_raw_brier is not None:
@@ -325,18 +332,20 @@ def _format_market_split_block(rows: list[OutcomeRow]) -> str:
             lines.append(f"- {labels[mkt]}: no scored predictions this cycle")
             continue
         n = len(bucket)
-        hits = sum(1 for r in bucket if r.direction_hit)
         brier = sum(r.brier for r in bucket) / n
         up = [r for r in bucket if r.direction == "up"]
         down = [r for r in bucket if r.direction == "down"]
+        directional = up + down
+        hits = sum(1 for r in directional if r.direction_hit)
+        hit_rate = f"{hits / len(directional):.0%}" if directional else "n/a"
         up_h = f"{sum(1 for r in up if r.direction_hit) / len(up) * 100:.0f}%" if up else "n/a"
         down_h = (
             f"{sum(1 for r in down if r.direction_hit) / len(down) * 100:.0f}%"
             if down else "n/a"
         )
         lines.append(
-            f"- {labels[mkt]}: n={n}, hit={hits / n:.0%}, Brier={brier:.3f}"
-            f" (up-calls {up_h}, down-calls {down_h})"
+            f"- {labels[mkt]}: n={n}, hit={hit_rate}, Brier={brier:.3f}"
+            f" (coverage {len(directional) / n:.0%}, up-calls {up_h}, down-calls {down_h})"
         )
     return "\n".join(lines)
 
@@ -368,7 +377,7 @@ def _format_error_patterns(conn: sqlite3.Connection, *, hours: int) -> str:
         row = conn.execute(
             "SELECT COUNT(*), AVG(o.direction_hit) FROM predictions p"
             " JOIN outcomes o ON p.id = o.prediction_id"
-            f" WHERE o.scored_at >= ? {extra_sql}",
+            f" WHERE o.scored_at >= ? AND p.direction <> 'neutral' {extra_sql}",
             (cutoff, *params),
         ).fetchone()
         n = int(row[0] or 0)
@@ -390,7 +399,7 @@ def _format_error_patterns(conn: sqlite3.Connection, *, hours: int) -> str:
     geo = conn.execute(
         "SELECT p.rationale, p.key_factors_json, o.direction_hit FROM predictions p"
         " JOIN outcomes o ON p.id = o.prediction_id"
-        " WHERE o.scored_at >= ?",
+        " WHERE o.scored_at >= ? AND p.direction <> 'neutral'",
         (cutoff,),
     ).fetchall()
     geo_rows = [r for r in geo if _is_geopolitical((r[0] or "") + " " + (r[1] or ""))]
@@ -417,7 +426,7 @@ def _format_error_patterns(conn: sqlite3.Connection, *, hours: int) -> str:
     prior = conn.execute(
         "SELECT COUNT(*), AVG(o.direction_hit) FROM predictions p"
         " JOIN outcomes o ON p.id = o.prediction_id"
-        " WHERE o.scored_at >= ? AND o.scored_at < ?",
+        " WHERE o.scored_at >= ? AND o.scored_at < ? AND p.direction <> 'neutral'",
         (cutoff, mid),
     ).fetchone()
     prior_n = int(prior[0] or 0)

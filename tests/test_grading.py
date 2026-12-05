@@ -14,6 +14,7 @@ from stock.grading import (
     _append_model_improvements_to_rules,
     _extract_model_improvement_section,
     _format_error_patterns,
+    _format_stats_block,
     _is_geopolitical,
     compute_stats,
     generate_grading_note,
@@ -201,6 +202,21 @@ def test_compute_stats_calibrated_brier_skips_none() -> None:
     assert stats2.mean_calibrated_brier == pytest.approx(expected, abs=1e-6)
     assert stats2.paired_raw_brier == pytest.approx(((0.8 - 1.0) ** 2 + 0.6**2) / 2)
     assert stats2.paired_count == 2
+
+
+def test_neutral_outcome_keeps_brier_and_reports_zero_direction_coverage() -> None:
+    stats = compute_stats([
+        _row(ticker="AAPL", direction="neutral", prob_up=0.50, actual_return=-0.02,
+             direction_hit=0),
+    ])
+
+    assert stats.hit_rate is None
+    assert stats.mean_brier == 0.25
+    assert stats.biggest_loss is None
+    block = _format_stats_block(stats)
+    assert "(n/a of directional calls)" in block
+    assert "Direction coverage: 0.0%" in block
+    assert "Wrong-direction calls / all scored: 0.0%" in block
 
 
 # -- refresh_prices_for_all --

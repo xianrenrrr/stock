@@ -638,6 +638,7 @@ def _seed_data(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+@pytest.mark.parametrize("prob_up, direction", [(0.65, "up"), (0.50, "neutral")])
 @patch("stock.predict.calibrate", side_effect=lambda prob, conn: prob)
 @patch("stock.predict.select_arm")
 @patch("stock.predict.retrieve", return_value=[])
@@ -657,6 +658,8 @@ def test_predict_ticker_inserts_prediction(
     _mock_calibrate: MagicMock,
     env_settings: Settings,
     mem_db: sqlite3.Connection,
+    prob_up: float,
+    direction: str,
 ) -> None:
     """predict_ticker inserts a row into predictions and returns PredictionResult."""
     _seed_data(mem_db)
@@ -667,17 +670,19 @@ def test_predict_ticker_inserts_prediction(
                                 "{price_count} {price_history} {retrieved_cases}")
     mock_client = MagicMock()
     mock_get.return_value = mock_client
-    mock_client.chat.return_value = _mock_chat_response()
+    payload = json.loads(VALID_PREDICTION_JSON)
+    payload["prob_up"] = prob_up
+    mock_client.chat.return_value = _mock_chat_response(json.dumps(payload))
 
     result = predict_ticker("AAPL", mem_db)
 
     assert isinstance(result, PredictionResult)
     assert result.ticker == "AAPL"
-    assert result.direction == "up"
-    assert result.prob_up == pytest.approx(0.65)
+    assert result.direction == direction
+    assert result.prob_up == pytest.approx(prob_up)
 
-    row = mem_db.execute("SELECT * FROM predictions").fetchone()
-    assert row is not None
+    row = mem_db.execute("SELECT direction, prob_up FROM predictions").fetchone()
+    assert row == (direction, prob_up)
 
 
 @patch("stock.predict.extract_features", return_value=[])

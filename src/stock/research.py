@@ -1380,17 +1380,22 @@ def _build_accuracy_context_block(conn: sqlite3.Connection, *, boss_reply: str) 
         stats = build_horizon_accuracy(conn, days=days)
         bits: list[str] = []
         for row in stats:
-            if row.scored == 0 or row.hit_rate is None:
+            if row.scored == 0:
                 bits.append(
                     f"{row.label}: n=0 scored, total={row.total_predictions}, "
                     f"pending={row.pending}, hit=N/A"
                 )
                 continue
+            hit_rate = f"{row.hit_rate:.1%}" if row.hit_rate is not None else "N/A"
+            adverse = (
+                f"{row.max_adverse_return_bps:.0f}bps"
+                if row.max_adverse_return_bps is not None else "N/A"
+            )
             bits.append(
                 f"{row.label}: n={row.scored}/{row.total_predictions}, "
-                f"hit={row.hit_rate:.1%}, Brier={row.mean_brier:.3f}, "
+                f"hit={hit_rate}, Brier={row.mean_brier:.3f}, "
                 f"avg_abs_move={row.mean_abs_error_bps:.0f}bps, "
-                f"max_adverse={row.max_adverse_return_bps:.0f}bps"
+                f"max_adverse={adverse}"
             )
         lines.append(f"- last {days}d: " + "; ".join(bits))
     return "\n".join(lines)

@@ -362,7 +362,7 @@ def verify_thesis(
         direction=direction,
         due_at=due_at,
         actual_return=f"{float(actual_return):+.2%}",
-        direction_hit="YES" if direction_hit else "NO",
+        direction_hit="n/a" if direction == "neutral" else ("YES" if direction_hit else "NO"),
         post_news_block=post_news,
         insider_block=insiders,
         anomaly_block=anomalies,

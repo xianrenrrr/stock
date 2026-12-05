@@ -29,16 +29,16 @@ def update_bandit(prediction_id: int, conn: sqlite3.Connection) -> None:
     """Update bandit posteriors for a scored prediction."""
     # Look up prediction arm and ticker
     pred_row = conn.execute(
-        "SELECT strategy_arm, ticker FROM predictions WHERE id = ?",
+        "SELECT strategy_arm, ticker, direction FROM predictions WHERE id = ?",
         (prediction_id,),
     ).fetchone()
     if pred_row is None:
         raise ValueError(f"Prediction {prediction_id} not found")
 
-    strategy_arm, ticker = pred_row
+    strategy_arm, ticker, direction = pred_row
 
     # Skip pre-F05 predictions that have no arm tracked
-    if strategy_arm is None:
+    if strategy_arm is None or direction == "neutral":
         return
 
     # Look up the outcome direction hit
@@ -171,7 +171,7 @@ def _format_prediction_outcomes(
         prob_str = f"{prob_up:.2f}" if isinstance(prob_up, (int, float)) else "?"
         conf_str = f"{confidence:.2f}" if isinstance(confidence, (int, float)) else "?"
         ret_str = f"{actual_return:+.1%}" if isinstance(actual_return, (int, float)) else "?"
-        hit_str = "YES" if direction_hit else "NO"
+        hit_str = "n/a" if direction == "neutral" else ("YES" if direction_hit else "NO")
         brier_str = f"{brier:.2f}" if isinstance(brier, (int, float)) else "?"
 
         block = (
@@ -195,7 +195,8 @@ def _format_stats_summary(
         return "No scored predictions in the review period."
 
     # Compute aggregate metrics
-    hits = sum(1 for r in rows if r.get("direction_hit"))
+    calls = [r for r in rows if r.get("direction") != "neutral"]
+    hits = sum(1 for r in calls if r.get("direction_hit"))
     briers: list[float] = []
     returns_list: list[float] = []
     for r in rows:
@@ -206,13 +207,13 @@ def _format_stats_summary(
         if isinstance(rval, (int, float)):
             returns_list.append(float(rval))
 
-    hit_rate = hits / total if total > 0 else 0.0
+    hit_rate = f"{hits / len(calls):.1%}" if calls else "n/a"
     mean_brier = sum(briers) / len(briers) if briers else 0.0
     total_return_bps = sum(r * 10000 for r in returns_list) if returns_list else 0.0
 
     return (
         f"Predictions scored: {total}\n"
-        f"Hit rate: {hit_rate:.1%}\n"
+        f"Hit rate: {hit_rate}\n"
         f"Mean Brier score: {mean_brier:.4f}\n"
         f"Total return: {total_return_bps:+.0f} bps"
     )

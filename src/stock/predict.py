@@ -841,19 +841,24 @@ def predict_ticker(
         output.confidence = max(0.0, min(1.0, output.confidence))
 
     # Validate direction, infer from prob_up if invalid
-    if output.direction not in ("up", "down"):
+    if output.prob_up == CALIBRATION_NEUTRAL_PROB:
+        output.direction = "neutral"
+    elif output.direction not in ("up", "down"):
         logger.warning(
             "direction='%s' invalid, inferring from prob_up", output.direction
         )
-        output.direction = "up" if output.prob_up >= 0.5 else "down"
+        output.direction = "up" if output.prob_up > CALIBRATION_NEUTRAL_PROB else "down"
 
     output = apply_probability_guardrails(ticker, output, features, prices, conn=conn)
+    if output.prob_up == CALIBRATION_NEUTRAL_PROB:
+        output.direction = "neutral"
 
     # Apply calibration to raw prob_up
     calibrated_prob = calibrate(output.prob_up, conn)
-    calibrated_prob = _preserve_supported_calibration_direction(
-        ticker, output, features, calibrated_prob, conn
-    )
+    if output.direction != "neutral":
+        calibrated_prob = _preserve_supported_calibration_direction(
+            ticker, output, features, calibrated_prob, conn
+        )
 
     # Compute timestamps. Weekly predictions are due the coming Saturday; daily
     # ones the next trading-day close.

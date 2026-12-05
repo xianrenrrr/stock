@@ -44,9 +44,11 @@ def _bucket_line(label: str, rows: list[dict]) -> str:
     if not rows:
         return f"- {label}: 本周无评分 / none scored"
     n = len(rows)
-    hits = sum(1 for r in rows if r["hit"])
+    calls = [r for r in rows if r["direction"] != "neutral"]
+    hits = sum(1 for r in calls if r["hit"])
+    hit_rate = f"{hits}/{len(calls)} = {hits / len(calls):.0%}" if calls else "n/a"
     avg = sum(r["actual"] for r in rows) / n * 100
-    return f"- {label}: {hits}/{n} = {hits / n:.0%} 命中, 平均周收益 {avg:+.2f}%"
+    return f"- {label}: {hit_rate} 命中, 平均周收益 {avg:+.2f}%"
 
 
 def build_weekly_review_body(rows: list[dict]) -> str:
@@ -72,8 +74,9 @@ def build_weekly_review_body(rows: list[dict]) -> str:
         "",
         "## 最佳 / 最差 / Best & worst weekly calls",
     ]
-    hits = [r for r in rows if r["hit"]]
-    misses = [r for r in rows if not r["hit"]]
+    calls = [r for r in rows if r["direction"] != "neutral"]
+    hits = [r for r in calls if r["hit"]]
+    misses = [r for r in calls if not r["hit"]]
     if hits:
         b = max(hits, key=lambda r: abs(r["actual"]))
         lines.append(

@@ -59,6 +59,25 @@ def _insert_price(
 # -- score_due tests --
 
 
+@patch("stock.score.index_outcome")
+def test_neutral_prediction_scores_probability_without_a_directional_hit(
+    _mock_index: MagicMock, mem_db: sqlite3.Connection,
+) -> None:
+    now = datetime.now(timezone.utc)
+    created = (now - timedelta(days=3)).isoformat()
+    due = (now - timedelta(days=2)).isoformat()
+    _insert_prediction(mem_db, direction="neutral", prob_up=0.50, created_at=created, due_at=due)
+    _insert_price(mem_db, "AAPL", created[:10], 100.0)
+    _insert_price(mem_db, "AAPL", due[:10], 95.0)
+
+    assert score_due(mem_db).scored == 1
+    assert mem_db.execute("SELECT direction_hit, brier FROM outcomes").fetchone() == (0, 0.25)
+    report = build_report(mem_db)
+    assert report.hit_rate is None
+    assert report.mean_brier == 0.25
+    assert report.best_call is None and report.worst_call is None
+
+
 @patch("stock.score.refit_calibration")
 @patch("stock.score.update_bandit")
 @patch("stock.score.index_outcome")

@@ -117,8 +117,8 @@ def score_due(conn: sqlite3.Connection) -> ScoreResult:
         # Determine if the stock went up (flat counts as not up)
         went_up = actual_return > 0.0
 
-        # Compute direction hit
-        direction_hit = 1 if (direction == "up") == went_up else 0
+        # The existing non-null hit flag stays zero for abstentions.
+        direction_hit = int(direction == ("up" if went_up else "down"))
 
         # Clamp prob_up to [0, 1] before computing Brier score
         clamped_prob = max(0.0, min(1.0, prob_up))
@@ -187,7 +187,8 @@ def build_report(conn: sqlite3.Connection, days: int = 7) -> ReportSummary:
 
     # Compute aggregates over scored predictions
     agg_row = conn.execute(
-        "SELECT AVG(o.direction_hit), AVG(o.brier), SUM(o.actual_return)"
+        "SELECT AVG(CASE WHEN p.direction <> 'neutral' THEN o.direction_hit END),"
+        " AVG(o.brier), SUM(o.actual_return)"
         " FROM predictions p"
         " JOIN outcomes o ON p.id = o.prediction_id"
         " WHERE p.created_at >= ?",
@@ -198,8 +199,8 @@ def build_report(conn: sqlite3.Connection, days: int = 7) -> ReportSummary:
     mean_brier: float | None = None
     total_return_bps: float = 0.0
 
-    if scored > 0 and agg_row[0] is not None:
-        hit_rate = round(agg_row[0], 4)
+    if scored > 0:
+        hit_rate = round(agg_row[0], 4) if agg_row[0] is not None else None
         mean_brier = round(agg_row[1], 4)
         total_return_bps = round(agg_row[2] * 10000, 2)
 
@@ -212,7 +213,8 @@ def build_report(conn: sqlite3.Connection, days: int = 7) -> ReportSummary:
     # Worst call: lowest actual_return among direction misses
     worst_call = _load_outcome_detail(
         conn, since,
-        "AND o.direction_hit = 0 ORDER BY o.actual_return ASC LIMIT 1",
+        "AND p.direction <> 'neutral' AND o.direction_hit = 0"
+        " ORDER BY o.actual_return ASC LIMIT 1",
     )
 
     # LLM spend in the window
@@ -254,11 +256,12 @@ def build_horizon_accuracy(
             (since,),
         ).fetchone()[0]
         row = conn.execute(
-            "SELECT COUNT(*), AVG(o.direction_hit), AVG(o.brier),"
+            "SELECT COUNT(*), AVG(CASE WHEN p.direction <> 'neutral' THEN o.direction_hit END),"
+            " AVG(o.brier),"
             " AVG(ABS(o.actual_return)),"
             " MIN(CASE"
             "   WHEN p.direction = 'up' THEN o.actual_return"
-            "   ELSE -o.actual_return"
+            "   WHEN p.direction = 'down' THEN -o.actual_return"
             " END)"
             " FROM predictions p JOIN outcomes o ON p.id = o.prediction_id"
             f" WHERE p.created_at >= ? AND {horizon_filter}",
