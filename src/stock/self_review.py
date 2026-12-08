@@ -74,15 +74,14 @@ def _now_utc() -> datetime:
 
 
 def _date_window(date_str: str | None) -> tuple[str, str, str]:
-    """Return (date, since_iso, until_iso) — UTC midnights bracketing the day."""
+    """Return the review date and the preceding 24-hour UTC window."""
     target = (
         datetime.fromisoformat(f"{date_str}T00:00:00+00:00")
         if date_str
         else _now_utc().replace(hour=0, minute=0, second=0, microsecond=0)
     )
     since = target - timedelta(hours=LOOKBACK_HOURS)
-    until = target + timedelta(days=1)
-    return target.strftime("%Y-%m-%d"), since.isoformat(), until.isoformat()
+    return target.strftime("%Y-%m-%d"), since.isoformat(), target.isoformat()
 
 
 def _fmt_money(x: float) -> str:
