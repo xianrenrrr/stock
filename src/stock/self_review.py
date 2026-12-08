@@ -92,6 +92,14 @@ def _section_header(title: str) -> str:
     return f"\n## {title}\n"
 
 
+def _count_anomalies(conn: sqlite3.Connection, since: str, until: str, as_of: str) -> int:
+    # Attribute delayed detections to the bar date and exclude detections after the review cutoff.
+    return conn.execute(
+        "SELECT COUNT(*) FROM price_anomalies WHERE ts >= ? AND ts < ? AND created_at < ?",
+        (since[:10], until[:10], as_of),
+    ).fetchone()[0]
+
+
 def _section_health(conn: sqlite3.Connection, since: str, until: str) -> str:
     """Operational counters from the last 24h."""
     # LLM cost + call count broken down by model
@@ -151,10 +159,7 @@ def _section_health(conn: sqlite3.Connection, since: str, until: str) -> str:
     ).fetchone()[0]
 
     # Anomalies + web discovery
-    anomaly_count = conn.execute(
-        "SELECT COUNT(*) FROM price_anomalies WHERE created_at >= ? AND created_at < ?",
-        (since, until),
-    ).fetchone()[0]
+    anomaly_count = _count_anomalies(conn, since, until, until)
     web_count = conn.execute(
         "SELECT COUNT(*) FROM web_research WHERE created_at >= ? AND created_at < ?",
         (since, until),
@@ -181,7 +186,7 @@ def _section_health(conn: sqlite3.Connection, since: str, until: str) -> str:
         f"  - Due but unscored by window end: {due_unscored}"
         f" ({due_unscored_with_prices} have entry/exit prices available)"
     )
-    out.append(f"- Anomalies flagged: {anomaly_count}")
+    out.append(f"- Anomalies flagged: {anomaly_count} (by bar date)")
     out.append(f"- Web research extractions: {web_count}")
     return "\n".join(out) + "\n"
 
@@ -278,7 +283,7 @@ def _section_recent_failures(conn: sqlite3.Connection, since: str, until: str) -
     return "\n".join(out) + "\n"
 
 
-def _section_surprises(conn: sqlite3.Connection, date: str, since: str, until: str) -> str:
+def _section_surprises(conn: sqlite3.Connection, since: str, until: str) -> str:
     """Flag drift relative to a 7-day baseline."""
     week_ago = (datetime.fromisoformat(since) - timedelta(days=7)).isoformat()
 
@@ -296,14 +301,8 @@ def _section_surprises(conn: sqlite3.Connection, date: str, since: str, until: s
     week_daily_avg = float(week_cost) / 7.0 if week_cost else 0.0
 
     # Anomaly volume
-    today_anom = conn.execute(
-        "SELECT COUNT(*) FROM price_anomalies WHERE created_at >= ? AND created_at < ?",
-        (since, until),
-    ).fetchone()[0]
-    week_anom = conn.execute(
-        "SELECT COUNT(*) FROM price_anomalies WHERE created_at >= ? AND created_at < ?",
-        (week_ago, since),
-    ).fetchone()[0]
+    today_anom = _count_anomalies(conn, since, until, until)
+    week_anom = _count_anomalies(conn, week_ago, since, until)
     week_anom_avg = float(week_anom) / 7.0 if week_anom else 0.0
 
     out = [_section_header("Surprises / drift")]
@@ -372,7 +371,7 @@ def compile_daily_packet(
     parts.append(_section_prompt_rewrites(conn))
     parts.append(_section_recent_failures(conn, since, until))
     parts.append(_section_latest_grading(conn, since, until))
-    parts.append(_section_surprises(conn, target_date, since, until))
+    parts.append(_section_surprises(conn, since, until))
     parts.append(_section_open_questions())
     body = "".join(parts)
 
